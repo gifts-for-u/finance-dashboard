@@ -34,7 +34,8 @@
 2. **Hallmark (`https://github.com/Nutlope/hallmark`)**
    - Pasang skill: `npx skills add nutlope/hallmark -g`
    - Adaptasi prinsip anti-AI-slop (hierarki tipografi, surface contrast, spacing, job-driven layout) ke komponen & token **Compose Multiplatform**.
-3. **Figcraft**
+3. **Figcraft & `mobile/DESIGN.md`**
+   - Baca [`mobile/DESIGN.md`](./DESIGN.md) (mengikuti spesifikasi `google-labs-code/design.md`) sebagai *single source of truth* token warna, tipografi, layout, dan komponen.
    - Hubungkan workflow **Figcraft** agar pemilik repo bisa review & tweak visual UI secara langsung.
    - Pastikan seluruh token desain (`Color`, `Typography`, `Shapes`, `Spacing`) terisolasi di `ui/theme/` dan komponen UI murni stateless agar tweak desain tidak menyentuh logic Room/Repository.
 
@@ -163,14 +164,16 @@ Parity penuh dengan `PRD.md` Section 7 dan `remaster/src/context/FinanceContext.
 
 ## 6. Sistem Tema Material 3 (Preset Warna)
 
+Detail lengkap token warna, tipografi, bentuk, dan komponen ada di [`mobile/DESIGN.md`](./DESIGN.md).
+
 - **Mode Tema**: `SYSTEM` | `LIGHT` | `DARK`
 - **Pilihan Preset Warna (Accent Color Picker di Settings, tanpa ikut wallpaper):**
-  - `EMERALD` (default)
+  - `ROYAL_BLUE` (default — selaras web `remaster/` `#2563EB` / `#3B82F6`)
+  - `EMERALD`
   - `INDIGO`
   - `TEAL`
   - `AMBER`
   - `ROSE`
-  - `SLATE`
 - **Semantic Finance Colors** (konsisten di semua preset):
   - Income / Budget Aman (`<= 80%`) → Hijau
   - Warning Budget (`81–100%`) → Kuning/Amber
