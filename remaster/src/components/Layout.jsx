@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import toast from 'react-hot-toast';
 import { 
   LayoutDashboard, 
   ArrowUpRight, 
@@ -8,7 +9,6 @@ import {
   PieChart, 
   FileText,
   User,
-  Calendar,
   Moon,
   LogOut,
   ChevronLeft,
@@ -16,18 +16,103 @@ import {
   Sun,
   Menu,
   X,
-  ChevronDown
+  Download,
+  Upload
 } from 'lucide-react';
 
 import { useFinance } from '../context/FinanceContext';
 import { useAuth } from '../context/AuthContext';
 import { OfflineBanner } from './States';
+import ImportBackupModal from './ImportBackupModal';
+import { parseAndValidateBackup } from '../utils/backup';
 
 const Layout = ({ children, title }) => {
   const location = useLocation();
-  const { currentDate, changeMonth, theme, toggleTheme, isOffline } = useFinance();
+  const { currentDate, changeMonth, theme, toggleTheme, isOffline, exportAllDataToJson, importBackupData } = useFinance();
   const { user, logout } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isDesktopMenuOpen, setIsDesktopMenuOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [pendingBackupPayload, setPendingBackupPayload] = useState(null);
+  const desktopMenuRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!isDesktopMenuOpen) return;
+    const handleClickOutside = (e) => {
+      if (desktopMenuRef.current && !desktopMenuRef.current.contains(e.target)) {
+        setIsDesktopMenuOpen(false);
+      }
+    };
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') setIsDesktopMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [isDesktopMenuOpen]);
+
+  const handleExportJson = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const { jsonString, filename } = await exportAllDataToJson();
+      const blob = new Blob([jsonString], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('Backup JSON berhasil diekspor!');
+      setIsDesktopMenuOpen(false);
+      setIsMobileMenuOpen(false);
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengekspor data JSON.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleTriggerImport = () => {
+    setIsDesktopMenuOpen(false);
+    setIsMobileMenuOpen(false);
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const rawText = await file.text();
+      const payload = parseAndValidateBackup(rawText);
+      setPendingBackupPayload(payload);
+    } catch (err) {
+      toast.error(err.message || 'File backup JSON tidak valid.');
+    }
+  };
+
+  const handleConfirmImport = async (mode) => {
+    if (!pendingBackupPayload || isImporting) return;
+    setIsImporting(true);
+    try {
+      await importBackupData(pendingBackupPayload, mode);
+      toast.success(mode === 'MERGE' ? 'Data berhasil digabungkan!' : 'Semua data berhasil dipulihkan!');
+      setPendingBackupPayload(null);
+    } catch (err) {
+      toast.error(err.message || 'Gagal mengimpor data JSON.');
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const desktopNavItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -131,23 +216,76 @@ const Layout = ({ children, title }) => {
             </button>
           </div>
 
-          {/* Actions */}
-          <button 
-            type="button"
-            onClick={toggleTheme} // Changed onClick to toggleTheme
-            aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-            className={`p-3 rounded-full transition-all active:scale-95 shadow-lg cursor-pointer ${theme === 'dark' ? 'bg-yellow-400 text-slate-900 shadow-yellow-100' : 'bg-primary hover:opacity-90 text-primary-foreground shadow-primary/30'}`} // Dynamic class based on theme
-          >
-            {theme === 'dark' ? <Sun size={20} aria-hidden="true" /> : <Moon size={20} aria-hidden="true" />} {/* Dynamic icon based on theme */}
-          </button>
-          <button 
-            type="button"
-            onClick={logout}
-            aria-label="Keluar dari akun"
-            className="p-3 bg-card dark:bg-slate-800 text-slate-400 rounded-full border border-slate-100 dark:border-slate-800 shadow-sm transition-all hover:text-destructive active:scale-95 cursor-pointer"
-          >
-            <LogOut size={20} aria-hidden="true" />
-          </button>
+          {/* Hamburger Menu (Desktop) */}
+          <div className="relative" ref={desktopMenuRef}>
+            <button
+              type="button"
+              onClick={() => setIsDesktopMenuOpen((prev) => !prev)}
+              aria-label="Buka menu opsi"
+              aria-expanded={isDesktopMenuOpen}
+              aria-haspopup="menu"
+              className="p-3 bg-card dark:bg-slate-800 text-slate-600 dark:text-slate-200 rounded-full border border-slate-100 dark:border-slate-800 shadow-sm transition-all hover:bg-slate-100 dark:hover:bg-slate-700 active:scale-95 cursor-pointer"
+            >
+              {isDesktopMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+            </button>
+
+            {isDesktopMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-56 rounded-2xl bg-card text-card-foreground border border-slate-100 dark:border-slate-800 shadow-xl p-2 z-50 animate-in fade-in zoom-in-95 duration-150"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={toggleTheme}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  {theme === 'dark' ? (
+                    <Sun size={17} className="text-amber-500" aria-hidden="true" />
+                  ) : (
+                    <Moon size={17} className="text-primary" aria-hidden="true" />
+                  )}
+                  <span>{theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isExporting}
+                  onClick={handleExportJson}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Download size={17} className="text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                  <span>{isExporting ? 'Mengekspor...' : 'Export JSON'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleTriggerImport}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <Upload size={17} className="text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                  <span>Import JSON</span>
+                </button>
+
+                <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsDesktopMenuOpen(false);
+                    logout();
+                  }}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors cursor-pointer"
+                >
+                  <LogOut size={17} aria-hidden="true" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -222,20 +360,50 @@ const Layout = ({ children, title }) => {
               </div>
             </div>
 
-            <div className="flex gap-3 mt-2">
+            <div className="flex flex-col gap-2.5 mt-2">
               <button 
+                type="button"
                 onClick={toggleTheme}
-                className="flex-1 flex justify-between items-center px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-sm active:scale-95 transition-all outline-none"
+                className="w-full flex justify-between items-center px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-sm active:scale-95 transition-all outline-none"
               >
-                {theme === 'dark' ? 'Mode Gelap' : 'Mode Terang'}
-                <ChevronDown size={16} className="text-slate-400" />
+                <span className="flex items-center gap-3">
+                  {theme === 'dark' ? (
+                    <Sun size={16} className="text-amber-500" aria-hidden="true" />
+                  ) : (
+                    <Moon size={16} className="text-primary" aria-hidden="true" />
+                  )}
+                  {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={handleExportJson}
+                className="w-full flex items-center gap-3 px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-sm active:scale-95 transition-all outline-none disabled:opacity-60"
+              >
+                <Download size={16} className="text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>{isExporting ? 'Mengekspor...' : 'Export JSON'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTriggerImport}
+                className="w-full flex items-center gap-3 px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shadow-sm active:scale-95 transition-all outline-none"
+              >
+                <Upload size={16} className="text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>Import JSON</span>
               </button>
               
               <button 
-                onClick={logout}
-                className="flex-[0.8] flex justify-center items-center gap-2 px-4 py-3 bg-red-100/50 dark:bg-red-900/20 border border-red-300 dark:border-red-800/50 rounded-xl text-sm font-semibold text-red-600 dark:text-red-400 cursor-pointer shadow-sm active:scale-95 transition-all hover:bg-red-100 outline-none"
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  logout();
+                }}
+                className="w-full flex justify-center items-center gap-2 px-4 py-3 mt-1 bg-red-100/50 dark:bg-red-900/20 border border-red-300 dark:border-red-800/50 rounded-xl text-sm font-semibold text-red-600 dark:text-red-400 cursor-pointer shadow-sm active:scale-95 transition-all hover:bg-red-100 outline-none"
               >
-                <LogOut size={16} />
+                <LogOut size={16} aria-hidden="true" />
                 Logout
               </button>
             </div>
@@ -248,6 +416,23 @@ const Layout = ({ children, title }) => {
       <main id="main-content" tabIndex={-1} className="animate-in fade-in slide-in-from-bottom-4 duration-700 h-full focus:outline-none">
         {children}
       </main>
+
+      {/* Hidden JSON File Input & Import Confirmation Modal */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleFileChange}
+        className="hidden"
+        aria-hidden="true"
+      />
+      <ImportBackupModal
+        isOpen={Boolean(pendingBackupPayload)}
+        payload={pendingBackupPayload}
+        isImporting={isImporting}
+        onConfirmImport={handleConfirmImport}
+        onClose={() => setPendingBackupPayload(null)}
+      />
 
       {/* Bottom Navigation Navbar (Mobile Only) */}
       <nav className="md:hidden fixed bottom-0 left-0 w-full bg-card/90 backdrop-blur-xl border-t border-slate-100 dark:border-slate-800 rounded-t-3xl shadow-[0_-10px_40px_-15px_rgba(0,0,0,0.1)] dark:shadow-[0_-5px_30px_-15px_rgba(0,0,0,0.5)] z-50 px-6 py-4 pb-safe flex justify-between items-center">

@@ -2,11 +2,12 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import { IconMap, ShoppingBag, HomeIcon, Car, CreditCard, Coffee, Briefcase, Layers, BarChart, Gift, ReceiptText } from '../lib/iconMap';
 
 import { db } from '../lib/firebase';
-import { onSnapshot, setDoc, doc } from 'firebase/firestore';
+import { onSnapshot, setDoc, doc, collection, getDoc, getDocs, writeBatch, Timestamp } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import toast from 'react-hot-toast';
 import { extractDate, parseDateString, getMonthKey } from '../utils/dates';
 import { validateAmount, validateBudgetAmount } from '../utils/validators';
+import { buildBackupPayload, prepareFirestoreRestore } from '../utils/backup';
 
 const FinanceContext = createContext();
 
@@ -500,6 +501,90 @@ export const FinanceProvider = ({ children }) => {
 
   const handleMigration = async () => { return { status: 'completed' }; };
 
+  // --- EXPORT & IMPORT JSON (Mobile BackupPayload v1 Sync) ---
+  const exportAllDataToJson = async () => {
+    if (!user?.uid) {
+      throw new Error('Silakan login terlebih dahulu untuk export data.');
+    }
+
+    const catRef = doc(db, 'users', user.uid, 'categories', 'main');
+    const monthsRef = collection(db, 'users', user.uid, 'months');
+    const [catSnap, monthsSnap] = await Promise.all([getDoc(catRef), getDocs(monthsRef)]);
+
+    const categories =
+      catSnap.exists() && Array.isArray(catSnap.data()?.categories)
+        ? catSnap.data().categories
+        : expenseCategories;
+
+    const monthDocs = [];
+    monthsSnap.forEach((docSnap) => {
+      monthDocs.push({ id: docSnap.id, data: docSnap.data() });
+    });
+
+    const nowMs = Date.now();
+    const payload = buildBackupPayload({ categories, monthDocs, nowMs });
+    const jsonString = JSON.stringify(payload, null, 2);
+    const dateStr = new Date(nowMs).toISOString().slice(0, 10);
+    const filename = `finance-backup-${dateStr}.json`;
+
+    return { payload, jsonString, filename };
+  };
+
+  const importBackupData = async (payload, mode) => {
+    if (!user?.uid) {
+      throw new Error('Silakan login terlebih dahulu untuk import data.');
+    }
+
+    const catRef = doc(db, 'users', user.uid, 'categories', 'main');
+    const monthsRef = collection(db, 'users', user.uid, 'months');
+    const [catSnap, monthsSnap] = await Promise.all([getDoc(catRef), getDocs(monthsRef)]);
+
+    const existingCategories =
+      catSnap.exists() && Array.isArray(catSnap.data()?.categories)
+        ? catSnap.data().categories
+        : expenseCategories;
+
+    const existingMonthsMap = {};
+    monthsSnap.forEach((docSnap) => {
+      existingMonthsMap[docSnap.id] = docSnap.data();
+    });
+
+    const { categories, monthsByKey } = prepareFirestoreRestore({
+      payload,
+      existingCategories,
+      existingMonthsMap,
+      mode,
+    });
+
+    const operations = [
+      { ref: catRef, data: { categories } },
+      ...Object.entries(monthsByKey).map(([monthKey, monthData]) => ({
+        ref: doc(db, 'users', user.uid, 'months', monthKey),
+        data: {
+          incomes: monthData.incomes.map(({ dateEpochMs, ...rest }) => ({
+            ...rest,
+            date: Timestamp.fromMillis(dateEpochMs),
+          })),
+          expenses: monthData.expenses.map(({ dateEpochMs, ...rest }) => ({
+            ...rest,
+            date: Timestamp.fromMillis(dateEpochMs),
+          })),
+          budgets: monthData.budgets,
+        },
+      })),
+    ];
+
+    const BATCH_LIMIT = 450;
+    for (let i = 0; i < operations.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      const chunk = operations.slice(i, i + BATCH_LIMIT);
+      for (const op of chunk) {
+        batch.set(op.ref, op.data);
+      }
+      await batch.commit();
+    }
+  };
+
   return (
     <FinanceContext.Provider value={{ 
       incomes, setIncomes, totalIncome, 
@@ -507,6 +592,7 @@ export const FinanceProvider = ({ children }) => {
       currentDate, changeMonth,
       isLoading, setIsLoading, isOffline,
       handleMigration,
+      exportAllDataToJson, importBackupData,
       theme, toggleTheme,
       addIncome, updateIncome, deleteIncome,
       addExpense, updateExpense, deleteExpense, toggleExpenseStatus,
